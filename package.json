@@ -1,0 +1,76 @@
+{
+	"name": "vindral-composer-connection",
+	"version": "0.0.1",
+	"description": "TypeScript Node.js library for connecting to Vindral Composer via WebSocket",
+	"main": "dist/index.js",
+	"typings": "dist/index.d.ts",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/SuperflyTV/vindral-composer-connection.git"
+	},
+	"bugs": {
+		"url": "https://github.com/SuperflyTV/vindral-composer-connection/issues"
+	},
+	"homepage": "https://github.com/SuperflyTV/vindral-composer-connection#readme",
+	"contributors": [
+		{
+			"name": "Richard Munro",
+			"email": "rjmunro@superfly.tv"
+		}
+	],
+	"scripts": {
+		"prepare": "husky",
+		"prepack": "yarn build",
+		"build": "rimraf dist && tsc -p tsconfig.build.json",
+		"lint": "eslint .",
+		"lint-fix": "eslint . --fix",
+		"lint-staged-hook": "lint-staged",
+		"unit": "vitest run",
+		"test": "yarn lint && yarn unit",
+		"watch": "vitest",
+		"cov": "vitest run --coverage",
+		"release": "sofie-version",
+		"reset": "git clean -dfx && git reset --hard && yarn",
+		"validate:dependencies": "yarn npm audit --environment production && yarn license-validate",
+		"validate:dev-dependencies": "yarn npm audit --environment development",
+		"license-validate": "sofie-licensecheck"
+	},
+	"engines": {
+		"node": ">=20"
+	},
+	"files": [
+		"/dist",
+		"/CHANGELOG.md",
+		"/README.md",
+		"/LICENSE"
+	],
+	"devDependencies": {
+		"@sofie-automation/code-standard-preset": "~3.2.0",
+		"@types/node": "^20.0.0",
+		"@types/ws": "^8.5.0",
+		"@vitest/coverage-v8": "^3.0.0",
+		"eslint": "^9",
+		"husky": "^9.0.0",
+		"lint-staged": "^15.0.0",
+		"prettier": "^3",
+		"rimraf": "^6.0.0",
+		"typescript": "~5.7.0",
+		"vitest": "^3.0.0"
+	},
+	"dependencies": {
+		"eventemitter3": "^4.0.7",
+		"tslib": "^2.6.2",
+		"ws": "^8.18.0"
+	},
+	"prettier": "@sofie-automation/code-standard-preset/.prettierrc.json",
+	"lint-staged": {
+		"*.{css,json,md,scss}": [
+			"prettier --write"
+		],
+		"*.{ts,tsx,mjs,js,jsx}": [
+			"eslint --fix"
+		]
+	},
+	"packageManager": "yarn@4.12.0"
+}

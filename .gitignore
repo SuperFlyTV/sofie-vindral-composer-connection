@@ -1,0 +1,22 @@
+node_modules
+dist
+src/**/*.js
+scratch
+
+/coverage
+/docs
+.nyc_output
+*.log
+
+.DS_Store
+
+# JetBrains IDE project files
+/.idea
+
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions
