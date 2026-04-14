@@ -11,6 +11,8 @@
 	"compilerOptions": {
 		"outDir": "./dist",
 		"baseUrl": "./",
+		"module": "CommonJS",
+		"moduleResolution": "Node10",
 		"paths": {
 			"*": ["./node_modules/*"],
 			"vindral-composer-connection": ["./src/index.ts"]
