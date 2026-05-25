@@ -6,8 +6,6 @@
 		"outDir": "./dist",
 		"rootDir": "./src",
 		"baseUrl": "./",
-		"module": "CommonJS",
-		"moduleResolution": "Node10",
 		"types": ["node"]
 	}
 }

@@ -2,8 +2,14 @@
 	"name": "vindral-composer-connection",
 	"version": "0.0.1",
 	"description": "TypeScript Node.js library for connecting to Vindral Composer via WebSocket",
-	"main": "dist/index.js",
-	"typings": "dist/index.d.ts",
+	"type": "module",
+	"exports": {
+		".": {
+			"import": "./dist/index.js",
+			"require": "./dist/index.js"
+		},
+		"./package.json": "./package.json"
+	},
 	"license": "MIT",
 	"repository": {
 		"type": "git",
