@@ -35,6 +35,16 @@ describe('parseWelcome', () => {
 		expect(result.projectName).toBe('')
 		expect(result.composerOS).toBe('')
 	})
+
+	it('handles windows path', () => {
+		const content: WelcomeContent = {
+			ComposerVersion: '4.2.0',
+			ComposerProjectFullPathName: 'C:\\Program Files\\RealSprint AB\\Vindral Composer\\Projects\\my-project.cpr',
+			ComposerOS: 'Linux',
+		}
+		const result = parseWelcome(content)
+		expect(result.projectName).toBe('my-project.cpr')
+	})
 })
 
 describe('parseAudioMixerSummary', () => {

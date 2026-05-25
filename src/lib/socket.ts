@@ -73,6 +73,22 @@ export class VindralSocket extends EventEmitter<VindralSocketEvents> {
 		this._closeSocket()
 	}
 
+	/**
+	 * Force-close the current connection. If `autoReconnect` is enabled the socket
+	 * will reconnect automatically after the next reconnect interval.
+	 */
+	reconnect(): void {
+		if (this._destroyed) return
+		this._clearReconnectTimer()
+		if (this._ws) {
+			// Do NOT clear this._ws before closing — the close event handler needs
+			// the reference intact so it can schedule the autoReconnect.
+			this._ws.close()
+		} else if (this._status === VindralSocketStatus.CLOSED) {
+			this._openSocket()
+		}
+	}
+
 	private _openSocket(): void {
 		this._status = VindralSocketStatus.CONNECTING
 		const url = `ws://${this._options.host}:${this._options.port}`

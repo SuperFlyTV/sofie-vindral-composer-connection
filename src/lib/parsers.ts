@@ -52,7 +52,7 @@ export function parseWelcome(content: WelcomeContent): {
 	composerOS: string
 } {
 	const projectPath = content.ComposerProjectFullPathName ?? ''
-	const projectName = projectPath ? (projectPath.split('/').pop() ?? '') : ''
+	const projectName = projectPath ? (projectPath.split(/\/|\\/).pop() ?? '') : ''
 	return {
 		composerVersion: content.ComposerVersion ?? '',
 		projectName,

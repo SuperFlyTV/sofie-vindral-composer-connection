@@ -10,5 +10,6 @@ export type {
 	ComposerPropertyType,
 } from './types/state.js'
 export type { OutgoingMessage, SetPropertyValueContent } from './types/messages.js'
+export type { VindralConnector } from './types/http.js'
 
 export { VindralSocketStatus } from './lib/socket.js'

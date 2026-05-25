@@ -3,21 +3,30 @@ import { EventEmitter } from 'node:events'
 import { parseAudioMixerSummary, parseWelcome } from './lib/parsers.js'
 import { VindralSocket } from './lib/socket.js'
 import type { AudioMixerSummaryContent, OutgoingMessage, SetPropertyValueContent } from './types/messages.js'
+import type { VindralConnector } from './types/http.js'
 import type { VindralState } from './types/state.js'
 
 export interface VindralComposerOptions {
 	/** Hostname or IP address of the Composer instance. Defaults to `'localhost'`. */
 	host?: string
 	/** WebSocket port. Defaults to `8081`. */
-	port?: number
+	wsPort?: number
+	/** HTTP Web API port. Defaults to `44433`. */
+	httpPort?: number
 	/** Whether to reconnect automatically on disconnect. Defaults to `true`. */
 	autoReconnect?: boolean
 	/** Initial reconnect delay in ms. Doubles on each attempt, capped at 30s. Defaults to `1000`. */
 	reconnectInterval?: number
+	/** Interval in ms between HTTP keepalive polls to `/api/getstatistics`. Defaults to `10000`. */
+	pollInterval?: number
+	/** Timeout in ms for each keepalive poll request. Defaults to `5000`. */
+	pollTimeout?: number
+	/** Timeout in ms for HTTP requests to the Composer API. Defaults to `10000`. */
+	requestTimeout?: number
 }
 
 export type VindralComposerEvents = {
-	/** Composer WebSocket connected and Welcome received. */
+	/** WebSocket connected, Welcome received, and HTTP API is reachable. */
 	connected: []
 	/** Connection closed. */
 	disconnected: []
@@ -42,9 +51,13 @@ export enum VindralConnectionStatus {
 
 const DEFAULT_OPTIONS: Required<VindralComposerOptions> = {
 	host: 'localhost',
-	port: 8081,
+	wsPort: 8081,
+	httpPort: 44433,
 	autoReconnect: true,
 	reconnectInterval: 1000,
+	pollInterval: 10_000,
+	pollTimeout: 5_000,
+	requestTimeout: 10_000,
 }
 
 /** Content string sent by Composer when an AudioMixer unsubscribe completes. */
@@ -75,6 +88,9 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	private readonly _socket: VindralSocket
 	private _state: VindralState = structuredClone(INITIAL_STATE)
 	private _connectionStatus: VindralConnectionStatus = VindralConnectionStatus.CLOSED
+	private _pollTimer: ReturnType<typeof setInterval> | undefined
+	private _isPolling = false
+	private _httpHealthy = false
 
 	constructor(options: VindralComposerOptions = {}) {
 		super()
@@ -82,7 +98,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 
 		this._socket = new VindralSocket({
 			host: this._options.host,
-			port: this._options.port,
+			port: this._options.wsPort,
 			autoReconnect: this._options.autoReconnect,
 			reconnectInterval: this._options.reconnectInterval,
 		})
@@ -92,9 +108,12 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		})
 
 		this._socket.on('close', () => {
+			this._stopPolling()
+			const wasConnected = this._connectionStatus === VindralConnectionStatus.CONNECTED
 			this._connectionStatus = VindralConnectionStatus.CLOSED
+			this._httpHealthy = false
 			this._state = structuredClone(INITIAL_STATE)
-			this.emit('disconnected')
+			if (wasConnected) this.emit('disconnected')
 		})
 
 		this._socket.on('error', (msg) => {
@@ -127,6 +146,8 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 
 	/** Permanently close the connection and disable reconnection. */
 	disconnect(): void {
+		this._stopPolling()
+		this._httpHealthy = false
 		this._socket.destroy()
 		this._connectionStatus = VindralConnectionStatus.CLOSED
 		this._state = structuredClone(INITIAL_STATE)
@@ -152,6 +173,59 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	async setPropertyValue(objectId: string, propertyName: string, value: string | number | boolean): Promise<void> {
 		const content: SetPropertyValueContent = { ObjectId: objectId, PropertyName: propertyName, Value: value }
 		this._sendMessage({ Type: 'SetPropertyValueByObjectId', Content: JSON.stringify(content) })
+	}
+
+	/**
+	 * Trigger a Connector by name via the HTTP API.
+	 *
+	 * @param name   The Connector name as configured in Composer.
+	 * @param params Optional key/value pairs passed to the Connector, accessible
+	 *               via `@@paramname` in Connector commands.
+	 * @throws if not connected or the HTTP request fails.
+	 */
+	async triggerConnector(name: string, params?: Record<string, string>): Promise<void> {
+		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
+			throw new Error('Cannot trigger connector: not connected')
+		}
+		const url = new URL(this._httpUrl('/api/connector/trigger'))
+		url.searchParams.set('name', name)
+		if (params) {
+			for (const [key, val] of Object.entries<string>(params)) url.searchParams.set(key, val)
+		}
+		await this._httpFetch(url, 'Connector trigger')
+	}
+
+	/**
+	 * Trigger a Connector by value via the HTTP API.
+	 *
+	 * @param value  The Connector value as configured in Composer.
+	 * @param params Optional key/value pairs passed to the Connector, accessible
+	 *               via `@@paramname` in Connector commands.
+	 * @throws if not connected or the HTTP request fails.
+	 */
+	async triggerConnectorByValue(value: string, params?: Record<string, string>): Promise<void> {
+		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
+			throw new Error('Cannot trigger connector: not connected')
+		}
+		const url = new URL(this._httpUrl('/api/connector/trigger'))
+		url.searchParams.set('value', value)
+		if (params) {
+			for (const [key, val] of Object.entries<string>(params)) url.searchParams.set(key, val)
+		}
+		await this._httpFetch(url, 'Connector trigger')
+	}
+
+	/**
+	 * List all Connectors configured in Composer.
+	 *
+	 * @throws if not connected or the HTTP request fails.
+	 */
+	async listConnectors(signal?: AbortSignal): Promise<VindralConnector[]> {
+		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
+			throw new Error('Cannot list connectors: not connected')
+		}
+		const response = await this._httpFetch(this._httpUrl('/api/connector/list'), 'Connector list', signal)
+		return response.json() as Promise<VindralConnector[]>
 	}
 
 	private _sendMessage(message: OutgoingMessage): void {
@@ -197,8 +271,8 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		if (this._state.info.composerOS !== info.composerOS) changedPaths.push('info.composerOS')
 
 		this._state.info = info
-		this._connectionStatus = VindralConnectionStatus.CONNECTED
-		this.emit('connected')
+		// Defer 'connected' until the first HTTP poll succeeds
+		this._startPolling()
 
 		if (changedPaths.length > 0) {
 			this.emit('stateChanged', this._state, changedPaths)
@@ -227,5 +301,59 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 			this.emit('stateChanged', this._state, ['audioMixer'])
 		}
 		this.emit('info', content)
+	}
+
+	private _startPolling(): void {
+		this._stopPolling()
+		void this._poll()
+		this._pollTimer = setInterval(() => {
+			void this._poll()
+		}, this._options.pollInterval)
+	}
+
+	private _stopPolling(): void {
+		if (this._pollTimer !== undefined) {
+			clearInterval(this._pollTimer)
+			this._pollTimer = undefined
+		}
+	}
+
+	private async _poll(): Promise<void> {
+		if (this._isPolling) return
+		this._isPolling = true
+		try {
+			await this._httpFetch(
+				this._httpUrl('/api/getstatistics'),
+				'Poll',
+				// Technically this wants to replace requestTimeout, but it is always shorter, so we can leave the simpler code of combining
+				AbortSignal.timeout(this._options.pollTimeout)
+			)
+			if (!this._httpHealthy && this._connectionStatus !== VindralConnectionStatus.CLOSED) {
+				this._httpHealthy = true
+				this._connectionStatus = VindralConnectionStatus.CONNECTED
+				this.emit('connected')
+			}
+		} catch (err) {
+			this.emit('debug', `HTTP poll failed: ${err instanceof Error ? err.message : String(err)}`)
+			this._stopPolling()
+			this._httpHealthy = false
+			this._socket.reconnect()
+		} finally {
+			this._isPolling = false
+		}
+	}
+
+	private async _httpFetch(url: URL | string, name: string, signal?: AbortSignal): Promise<Response> {
+		const abortSignal = signal
+			? AbortSignal.any([signal, AbortSignal.timeout(this._options.requestTimeout)])
+			: AbortSignal.timeout(this._options.requestTimeout)
+
+		const response = await fetch(url, { signal: abortSignal })
+		if (!response.ok) throw new Error(`${name} failed: HTTP ${response.status}`)
+		return response
+	}
+
+	private _httpUrl(path: string): string {
+		return `http://${this._options.host}:${this._options.httpPort}${path}`
 	}
 }
