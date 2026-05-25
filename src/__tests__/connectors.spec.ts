@@ -110,9 +110,7 @@ describe('VindralComposer HTTP connector methods', () => {
 
 		it('fetches the correct URL and returns parsed JSON', async () => {
 			const { composer } = await connectComposer(mockFetch)
-			const connectors = [
-				{ Id: 'c1', Name: 'Scene A', IsActive: false, InvokeCount: 0, Description: '' },
-			]
+			const connectors = [{ Id: 'c1', Name: 'Scene A', IsActive: false, InvokeCount: 0, Description: '' }]
 			mockFetch.mockResolvedValue({
 				ok: true,
 				json: () => Promise.resolve(connectors),

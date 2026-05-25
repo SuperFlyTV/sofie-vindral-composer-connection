@@ -216,6 +216,30 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	}
 
 	/**
+	 * Execute a Script Engine function by name via the HTTP API.
+	 *
+	 * @param functionName The name of the script function to execute.
+	 * @param parameter    Optional JSON-serializable object passed as the `parameter` query argument.
+	 * @param signal       Optional `AbortSignal` to cancel the request.
+	 * @throws if not connected or the HTTP request fails.
+	 */
+	async executeScriptFunction(
+		functionName: string,
+		parameter?: Record<string, unknown>,
+		signal?: AbortSignal
+	): Promise<void> {
+		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
+			throw new Error('Cannot execute script function: not connected')
+		}
+		const url = new URL(this._httpUrl('/api/scriptengine/execute'))
+		url.searchParams.set('function', functionName)
+		if (parameter !== undefined) {
+			url.searchParams.set('parameter', JSON.stringify(parameter))
+		}
+		await this._httpFetch(url, 'Script engine execute', signal)
+	}
+
+	/**
 	 * List all Connectors configured in Composer.
 	 *
 	 * @throws if not connected or the HTTP request fails.
@@ -226,6 +250,49 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		}
 		const response = await this._httpFetch(this._httpUrl('/api/connector/list'), 'Connector list', signal)
 		return response.json() as Promise<VindralConnector[]>
+	}
+
+	/**
+	 * Change the input source of a scene layer.
+	 *
+	 * The source must already exist in the Composer Inputs list — URLs are not valid.
+	 *
+	 * @param scene  Scene name as configured in Composer.
+	 * @param layer  Layer name within that scene.
+	 * @param source Name of the input to assign as the new source.
+	 * @param signal Optional `AbortSignal` to cancel the request.
+	 * @throws if not connected or the HTTP request fails.
+	 */
+	async setLayerSource(scene: string, layer: string, source: string, signal?: AbortSignal): Promise<void> {
+		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
+			throw new Error('Cannot set layer source: not connected')
+		}
+		const url = new URL(this._httpUrl('/api/layer/setsource'))
+		url.searchParams.set('scene', scene)
+		url.searchParams.set('layer', layer)
+		url.searchParams.set('source', source)
+		await this._httpFetch(url, 'Layer set source', signal)
+	}
+
+	/**
+	 * Load and play a video file in a named Video File Input.
+	 *
+	 * Playback starts automatically once the file is parsed. The path can be
+	 * absolute or relative to the Composer media root.
+	 *
+	 * @param inputName Name of the Video File Input as configured in Composer.
+	 * @param sourceUri Absolute or relative path to the video file on the Composer machine.
+	 * @param signal    Optional `AbortSignal` to cancel the request.
+	 * @throws if not connected or the HTTP request fails.
+	 */
+	async playVideoFileInput(inputName: string, sourceUri: string, signal?: AbortSignal): Promise<void> {
+		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
+			throw new Error('Cannot play video file input: not connected')
+		}
+		const url = new URL(this._httpUrl('/api/media/videofileinput/play'))
+		url.searchParams.set('videofileinput', inputName)
+		url.searchParams.set('sourceuri', sourceUri)
+		await this._httpFetch(url, 'Video file input play', signal)
 	}
 
 	private _sendMessage(message: OutgoingMessage): void {
