@@ -1,4 +1,4 @@
-import { EventEmitter } from 'eventemitter3'
+import { EventEmitter } from 'node:events'
 
 const MAX_RECONNECT_DELAY_MS = 30_000
 

@@ -1,22 +1,13 @@
 {
 	"extends": "@sofie-automation/code-standard-preset/ts/tsconfig.lib",
 	"include": ["src/**/*.ts"],
-	"exclude": [
-		"node_modules/**",
-		"src/**/*.spec.ts",
-		"src/**/__tests__/*",
-		"src/**/__mocks__/*",
-		"scratch/**"
-	],
+	"exclude": ["node_modules/**", "src/**/*.spec.ts", "src/**/__tests__/*", "src/**/__mocks__/*", "scratch/**"],
 	"compilerOptions": {
 		"outDir": "./dist",
+		"rootDir": "./src",
 		"baseUrl": "./",
 		"module": "CommonJS",
 		"moduleResolution": "Node10",
-		"paths": {
-			"*": ["./node_modules/*"],
-			"vindral-composer-connection": ["./src/index.ts"]
-		},
 		"types": ["node"]
 	}
 }

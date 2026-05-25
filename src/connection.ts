@@ -1,4 +1,4 @@
-import { EventEmitter } from 'eventemitter3'
+import { EventEmitter } from 'node:events'
 
 import { parseAudioMixerSummary, parseWelcome } from './lib/parsers.js'
 import { VindralSocket } from './lib/socket.js'

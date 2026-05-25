@@ -1,4 +1,4 @@
-import { EventEmitter } from 'eventemitter3'
+import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { VindralComposer, VindralConnectionStatus } from '../connection.js'
@@ -9,7 +9,8 @@ import { VindralSocket } from '../lib/socket.js'
 // ---------------------------------------------------------------------------
 
 vi.mock('../lib/socket', () => {
-	const MockVindralSocket = vi.fn().mockImplementation(() => {
+	// Needs to be a `function` to mock a constructor
+	const MockVindralSocket = vi.fn().mockImplementation(function () {
 		const ee = new EventEmitter()
 		return {
 			on: ee.on.bind(ee),
@@ -26,7 +27,7 @@ vi.mock('../lib/socket', () => {
 })
 
 /** Get the mock socket instance from the last VindralComposer created. */
-function getMockSocket(): ReturnType<typeof EventEmitter> & {
+function getMockSocket(): EventEmitter & {
 	send: ReturnType<typeof vi.fn>
 	connect: ReturnType<typeof vi.fn>
 	destroy: ReturnType<typeof vi.fn>
