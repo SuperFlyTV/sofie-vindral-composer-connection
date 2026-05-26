@@ -13,12 +13,12 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/SuperflyTV/vindral-composer-connection.git"
+		"url": "git+https://github.com/SuperflyTV/sofie-vindral-composer-connection.git"
 	},
 	"bugs": {
-		"url": "https://github.com/SuperflyTV/vindral-composer-connection/issues"
+		"url": "https://github.com/SuperflyTV/sofie-vindral-composer-connection/issues"
 	},
-	"homepage": "https://github.com/SuperflyTV/vindral-composer-connection#readme",
+	"homepage": "https://github.com/SuperflyTV/sofie-vindral-composer-connection#readme",
 	"contributors": [
 		{
 			"name": "Richard Munro",
