@@ -1,5 +1,12 @@
 # Changelog
 
+All notable changes to this project will be documented in this file. See [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/#specification) for commit guidelines.
+
+## [0.1.0](https://github.com/SuperFlyTV/sofie-vindral-composer-connection/commits/v0.1.0) (Tue May 26 2026)
+
+
+# Changelog
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
