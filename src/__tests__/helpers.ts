@@ -18,11 +18,11 @@ export function getMockSocket(): MockSocket {
 }
 
 /** Flush the microtask queue so async operations (e.g. resolved fetch mocks) can complete. */
-export const flushPromises = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+export const flushPromises = async (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 export function makeWelcome(
 	overrides?: Partial<{ ComposerVersion: string; ComposerProjectFullPathName: string; ComposerOS: string }>
-) {
+): string {
 	return JSON.stringify({
 		Type: 'Welcome',
 		Content: JSON.stringify({
@@ -34,7 +34,7 @@ export function makeWelcome(
 	})
 }
 
-export function makeAudioMixerSummary() {
+export function makeAudioMixerSummary(): string {
 	return JSON.stringify({
 		Type: 'AudioMixerSummary',
 		Content: JSON.stringify({

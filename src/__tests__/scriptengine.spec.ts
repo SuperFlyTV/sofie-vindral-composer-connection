@@ -60,7 +60,7 @@ describe('VindralComposer HTTP script engine methods', () => {
 
 			const url = mockFetch.mock.calls[0][0] as URL
 			expect(url.searchParams.get('function')).toBe('MyFunction')
-			expect(JSON.parse(url.searchParams.get('parameter')!)).toEqual({ playerId: 'u123', score: 21 })
+			expect(JSON.parse(url.searchParams.get('parameter') || '{}')).toEqual({ playerId: 'u123', score: 21 })
 		})
 
 		it('throws on non-ok HTTP response', async () => {
