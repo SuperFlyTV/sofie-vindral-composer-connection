@@ -9,9 +9,9 @@ import type { VindralState } from './types/state.js'
 export interface VindralComposerOptions {
 	/** Hostname or IP address of the Composer instance. Defaults to `'localhost'`. */
 	host?: string
-	/** WebSocket port. Defaults to `8081`. */
+	/** WebSocket port. Defaults to `8081`. Set to `0` to disable the WebSocket API entirely. */
 	wsPort?: number
-	/** HTTP Web API port. Defaults to `44433`. */
+	/** HTTP Web API port. Defaults to `44433`. Set to `0` to disable the HTTP API entirely. */
 	httpPort?: number
 	/** Whether to reconnect automatically on disconnect. Defaults to `true`. */
 	autoReconnect?: boolean
@@ -26,7 +26,7 @@ export interface VindralComposerOptions {
 }
 
 export type VindralComposerEvents = {
-	/** WebSocket connected, Welcome received, and HTTP API is reachable. */
+	/** Connected and ready to use. */
 	connected: []
 	/** Connection closed. */
 	disconnected: []
@@ -85,10 +85,11 @@ const INITIAL_STATE: VindralState = {
  */
 export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	private readonly _options: Required<VindralComposerOptions>
-	private readonly _socket: VindralSocket
+	private readonly _socket: VindralSocket | undefined
 	private _state: VindralState = structuredClone(INITIAL_STATE)
 	private _connectionStatus: VindralConnectionStatus = VindralConnectionStatus.CLOSED
 	private _pollTimer: ReturnType<typeof setInterval> | undefined
+	private _httpReconnectTimer: ReturnType<typeof setTimeout> | undefined
 	private _isPolling = false
 	private _httpHealthy = false
 
@@ -96,37 +97,39 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		super()
 		this._options = { ...DEFAULT_OPTIONS, ...options }
 
-		this._socket = new VindralSocket({
-			host: this._options.host,
-			port: this._options.wsPort,
-			autoReconnect: this._options.autoReconnect,
-			reconnectInterval: this._options.reconnectInterval,
-		})
+		if (this._options.wsPort !== 0) {
+			this._socket = new VindralSocket({
+				host: this._options.host,
+				port: this._options.wsPort,
+				autoReconnect: this._options.autoReconnect,
+				reconnectInterval: this._options.reconnectInterval,
+			})
 
-		this._socket.on('open', () => {
-			this._connectionStatus = VindralConnectionStatus.CONNECTING
-		})
+			this._socket.on('open', () => {
+				this._connectionStatus = VindralConnectionStatus.CONNECTING
+			})
 
-		this._socket.on('close', () => {
-			this._stopPolling()
-			const wasConnected = this._connectionStatus === VindralConnectionStatus.CONNECTED
-			this._connectionStatus = VindralConnectionStatus.CLOSED
-			this._httpHealthy = false
-			this._state = structuredClone(INITIAL_STATE)
-			if (wasConnected) this.emit('disconnected')
-		})
+			this._socket.on('close', () => {
+				this._stopPolling()
+				const wasConnected = this._connectionStatus === VindralConnectionStatus.CONNECTED
+				this._connectionStatus = VindralConnectionStatus.CLOSED
+				this._httpHealthy = false
+				this._state = structuredClone(INITIAL_STATE)
+				if (wasConnected) this.emit('disconnected')
+			})
 
-		this._socket.on('error', (msg) => {
-			this.emit('error', msg)
-		})
+			this._socket.on('error', (msg) => {
+				this.emit('error', msg)
+			})
 
-		this._socket.on('debug', (msg) => {
-			this.emit('debug', msg)
-		})
+			this._socket.on('debug', (msg) => {
+				this.emit('debug', msg)
+			})
 
-		this._socket.on('message', (raw) => {
-			this._handleMessage(raw)
-		})
+			this._socket.on('message', (raw) => {
+				this._handleMessage(raw)
+			})
+		}
 	}
 
 	/** Current connection status. */
@@ -139,27 +142,36 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		return this._state
 	}
 
-	/** Open the WebSocket connection. */
+	/** Open the connection. For WS mode connects the socket; for HTTP-only mode (wsPort 0) starts HTTP polling. */
 	async connect(): Promise<void> {
-		this._socket.connect()
+		if (this._socket) {
+			this._socket.connect()
+		} else if (this._options.httpPort !== 0) {
+			if (this._connectionStatus !== VindralConnectionStatus.CLOSED) return
+			this._connectionStatus = VindralConnectionStatus.CONNECTING
+			this._startPolling()
+		}
 	}
 
 	/** Permanently close the connection and disable reconnection. */
 	disconnect(): void {
 		this._stopPolling()
+		this._clearHttpReconnectTimer()
 		this._httpHealthy = false
-		this._socket.destroy()
 		this._connectionStatus = VindralConnectionStatus.CLOSED
 		this._state = structuredClone(INITIAL_STATE)
+		if (this._socket) this._socket.destroy()
 	}
 
 	/** Subscribe to the AudioMixer channel. */
 	async subscribeAudioMixer(): Promise<void> {
+		if (this._options.wsPort === 0) throw new Error('WebSocket API is disabled (wsPort is 0)')
 		this._sendMessage({ Type: 'Subscribe', Content: 'AudioMixer' })
 	}
 
 	/** Unsubscribe from the AudioMixer channel. */
 	async unsubscribeAudioMixer(): Promise<void> {
+		if (this._options.wsPort === 0) throw new Error('WebSocket API is disabled (wsPort is 0)')
 		this._sendMessage({ Type: 'Unsubscribe', Content: 'AudioMixer' })
 	}
 
@@ -171,6 +183,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	 * @param value        The new value
 	 */
 	async setPropertyValue(objectId: string, propertyName: string, value: string | number | boolean): Promise<void> {
+		if (this._options.wsPort === 0) throw new Error('WebSocket API is disabled (wsPort is 0)')
 		const content: SetPropertyValueContent = { ObjectId: objectId, PropertyName: propertyName, Value: value }
 		this._sendMessage({ Type: 'SetPropertyValueByObjectId', Content: JSON.stringify(content) })
 	}
@@ -184,6 +197,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	 * @throws if not connected or the HTTP request fails.
 	 */
 	async triggerConnector(name: string, params?: Record<string, string>): Promise<void> {
+		if (this._options.httpPort === 0) throw new Error('HTTP API is disabled (httpPort is 0)')
 		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
 			throw new Error('Cannot trigger connector: not connected')
 		}
@@ -204,6 +218,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	 * @throws if not connected or the HTTP request fails.
 	 */
 	async triggerConnectorByValue(value: string, params?: Record<string, string>): Promise<void> {
+		if (this._options.httpPort === 0) throw new Error('HTTP API is disabled (httpPort is 0)')
 		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
 			throw new Error('Cannot trigger connector: not connected')
 		}
@@ -228,6 +243,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		parameter?: Record<string, unknown>,
 		signal?: AbortSignal
 	): Promise<void> {
+		if (this._options.httpPort === 0) throw new Error('HTTP API is disabled (httpPort is 0)')
 		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
 			throw new Error('Cannot execute script function: not connected')
 		}
@@ -245,6 +261,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	 * @throws if not connected or the HTTP request fails.
 	 */
 	async listConnectors(signal?: AbortSignal): Promise<VindralConnector[]> {
+		if (this._options.httpPort === 0) throw new Error('HTTP API is disabled (httpPort is 0)')
 		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
 			throw new Error('Cannot list connectors: not connected')
 		}
@@ -264,6 +281,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	 * @throws if not connected or the HTTP request fails.
 	 */
 	async setLayerSource(scene: string, layer: string, source: string, signal?: AbortSignal): Promise<void> {
+		if (this._options.httpPort === 0) throw new Error('HTTP API is disabled (httpPort is 0)')
 		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
 			throw new Error('Cannot set layer source: not connected')
 		}
@@ -286,6 +304,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	 * @throws if not connected or the HTTP request fails.
 	 */
 	async playVideoFileInput(inputName: string, sourceUri: string, signal?: AbortSignal): Promise<void> {
+		if (this._options.httpPort === 0) throw new Error('HTTP API is disabled (httpPort is 0)')
 		if (this._connectionStatus !== VindralConnectionStatus.CONNECTED) {
 			throw new Error('Cannot play video file input: not connected')
 		}
@@ -296,6 +315,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	}
 
 	private _sendMessage(message: OutgoingMessage): void {
+		if (!this._socket) throw new Error('WebSocket API is disabled (wsPort is 0)')
 		this._socket.send(JSON.stringify(message))
 	}
 
@@ -338,8 +358,15 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		if (this._state.info.composerOS !== info.composerOS) changedPaths.push('info.composerOS')
 
 		this._state.info = info
-		// Defer 'connected' until the first HTTP poll succeeds
-		this._startPolling()
+
+		if (this._options.httpPort === 0) {
+			// HTTP disabled — emit 'connected' immediately on Welcome
+			this._connectionStatus = VindralConnectionStatus.CONNECTED
+			this.emit('connected')
+		} else {
+			// Defer 'connected' until the first HTTP poll succeeds
+			this._startPolling()
+		}
 
 		if (changedPaths.length > 0) {
 			this.emit('stateChanged', this._state, changedPaths)
@@ -385,6 +412,13 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		}
 	}
 
+	private _clearHttpReconnectTimer(): void {
+		if (this._httpReconnectTimer !== undefined) {
+			clearTimeout(this._httpReconnectTimer)
+			this._httpReconnectTimer = undefined
+		}
+	}
+
 	private async _poll(): Promise<void> {
 		if (this._isPolling) return
 		this._isPolling = true
@@ -403,8 +437,25 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		} catch (err) {
 			this.emit('debug', `HTTP poll failed: ${err instanceof Error ? err.message : String(err)}`)
 			this._stopPolling()
+			const wasConnected = this._connectionStatus === VindralConnectionStatus.CONNECTED
 			this._httpHealthy = false
-			this._socket.reconnect()
+			if (this._socket) {
+				this._socket.reconnect()
+			} else {
+				// HTTP-only mode: reset state and optionally schedule a reconnect
+				this._connectionStatus = VindralConnectionStatus.CLOSED
+				this._state = structuredClone(INITIAL_STATE)
+				if (wasConnected) this.emit('disconnected')
+				if (this._options.autoReconnect) {
+					this._httpReconnectTimer = setTimeout(() => {
+						this._httpReconnectTimer = undefined
+						if (this._connectionStatus === VindralConnectionStatus.CLOSED) {
+							this._connectionStatus = VindralConnectionStatus.CONNECTING
+							this._startPolling()
+						}
+					}, this._options.reconnectInterval)
+				}
+			}
 		} finally {
 			this._isPolling = false
 		}

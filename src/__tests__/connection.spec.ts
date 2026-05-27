@@ -367,4 +367,178 @@ describe('VindralComposer', () => {
 			expect(connectedSpy).toHaveBeenCalledOnce() // not called again
 		})
 	})
+
+	describe('wsPort: 0 (HTTP-only mode)', () => {
+		it('does not construct a VindralSocket', () => {
+			vi.mocked(VindralSocket).mockClear()
+			new VindralComposer({ wsPort: 0 })
+			expect(VindralSocket).not.toHaveBeenCalled()
+		})
+
+		it('connect() starts HTTP polling and emits connected after successful poll', async () => {
+			mockFetch.mockResolvedValue({ ok: true } as Response)
+			const composer = new VindralComposer({ wsPort: 0 })
+
+			const connectedSpy = vi.fn()
+			composer.on('connected', connectedSpy)
+
+			await composer.connect()
+			await flushPromises()
+
+			expect(connectedSpy).toHaveBeenCalledOnce()
+			expect(composer.status).toBe(VindralConnectionStatus.CONNECTED)
+		})
+
+		it('connect() is a no-op when httpPort is also 0', async () => {
+			const composer = new VindralComposer({ wsPort: 0, httpPort: 0 })
+			await composer.connect()
+			expect(composer.status).toBe(VindralConnectionStatus.CLOSED)
+			expect(mockFetch).not.toHaveBeenCalled()
+		})
+
+		it('subsequent connect() calls while already connecting are ignored', async () => {
+			mockFetch.mockReturnValue(new Promise(() => {})) // never resolves
+			const composer = new VindralComposer({ wsPort: 0 })
+
+			await composer.connect()
+			await composer.connect() // second call should be ignored
+
+			expect(mockFetch).toHaveBeenCalledOnce()
+		})
+
+		it('WS methods throw when wsPort is 0', async () => {
+			const composer = new VindralComposer({ wsPort: 0 })
+			await expect(composer.subscribeAudioMixer()).rejects.toThrow('WebSocket API is disabled (wsPort is 0)')
+			await expect(composer.unsubscribeAudioMixer()).rejects.toThrow('WebSocket API is disabled (wsPort is 0)')
+			await expect(composer.setPropertyValue('x', 'y', 1)).rejects.toThrow(
+				'WebSocket API is disabled (wsPort is 0)'
+			)
+		})
+
+		it('poll failure emits disconnected and resets status when was CONNECTED', async () => {
+			mockFetch
+				.mockResolvedValueOnce({ ok: true } as Response) // connect poll → CONNECTED
+				.mockRejectedValue(new Error('ECONNREFUSED')) // subsequent poll fails
+
+			const composer = new VindralComposer({ wsPort: 0, autoReconnect: false })
+
+			await composer.connect()
+			await flushPromises()
+			expect(composer.status).toBe(VindralConnectionStatus.CONNECTED)
+
+			const disconnectedSpy = vi.fn()
+			composer.on('disconnected', disconnectedSpy)
+
+			const poll = (composer as unknown as { _poll(): Promise<void> })._poll.bind(composer)
+			await poll()
+
+			expect(disconnectedSpy).toHaveBeenCalledOnce()
+			expect(composer.status).toBe(VindralConnectionStatus.CLOSED)
+			expect(composer.state.info.composerVersion).toBe('')
+		})
+
+		it('poll failure does NOT emit disconnected if not yet CONNECTED', async () => {
+			mockFetch.mockRejectedValue(new Error('ECONNREFUSED'))
+			const composer = new VindralComposer({ wsPort: 0, autoReconnect: false })
+
+			await composer.connect() // starts polling, status = CONNECTING
+			await flushPromises() // poll fails, but was never CONNECTED
+
+			const disconnectedSpy = vi.fn()
+			composer.on('disconnected', disconnectedSpy)
+
+			expect(disconnectedSpy).not.toHaveBeenCalled()
+		})
+
+		it('schedules reconnect timer after poll failure when autoReconnect is true', async () => {
+			mockFetch.mockRejectedValue(new Error('ECONNREFUSED'))
+			const composer = new VindralComposer({ wsPort: 0, autoReconnect: true, reconnectInterval: 500 })
+
+			await composer.connect()
+			await flushPromises() // poll fails
+
+			expect((composer as unknown as { _httpReconnectTimer: unknown })._httpReconnectTimer).toBeDefined()
+		})
+
+		it('does NOT schedule reconnect timer when autoReconnect is false', async () => {
+			mockFetch.mockRejectedValue(new Error('ECONNREFUSED'))
+			const composer = new VindralComposer({ wsPort: 0, autoReconnect: false })
+
+			await composer.connect()
+			await flushPromises()
+
+			expect((composer as unknown as { _httpReconnectTimer: unknown })._httpReconnectTimer).toBeUndefined()
+		})
+	})
+
+	describe('httpPort: 0 (WS-only mode)', () => {
+		it('emits connected immediately on Welcome without waiting for HTTP poll', () => {
+			const composer = new VindralComposer({ httpPort: 0 })
+			const socket = getMockSocket()
+
+			const connectedSpy = vi.fn()
+			composer.on('connected', connectedSpy)
+
+			socket.emit('open')
+			socket.emit('message', makeWelcome())
+
+			expect(connectedSpy).toHaveBeenCalledOnce()
+			expect(composer.status).toBe(VindralConnectionStatus.CONNECTED)
+		})
+
+		it('does not call fetch after Welcome', () => {
+			new VindralComposer({ httpPort: 0 })
+			const socket = getMockSocket()
+
+			socket.emit('open')
+			socket.emit('message', makeWelcome())
+
+			expect(mockFetch).not.toHaveBeenCalled()
+		})
+
+		it('HTTP methods throw when httpPort is 0', async () => {
+			const composer = new VindralComposer({ httpPort: 0 })
+			await expect(composer.executeScriptFunction('foo')).rejects.toThrow('HTTP API is disabled (httpPort is 0)')
+			await expect(composer.triggerConnector('bar')).rejects.toThrow('HTTP API is disabled (httpPort is 0)')
+			await expect(composer.triggerConnectorByValue('baz')).rejects.toThrow(
+				'HTTP API is disabled (httpPort is 0)'
+			)
+			await expect(composer.listConnectors()).rejects.toThrow('HTTP API is disabled (httpPort is 0)')
+			await expect(composer.setLayerSource('s', 'l', 'src')).rejects.toThrow(
+				'HTTP API is disabled (httpPort is 0)'
+			)
+			await expect(composer.playVideoFileInput('name', 'uri')).rejects.toThrow(
+				'HTTP API is disabled (httpPort is 0)'
+			)
+		})
+
+		it('socket close emits disconnected after CONNECTED', () => {
+			const composer = new VindralComposer({ httpPort: 0 })
+			const socket = getMockSocket()
+
+			socket.emit('open')
+			socket.emit('message', makeWelcome())
+			expect(composer.status).toBe(VindralConnectionStatus.CONNECTED)
+
+			const disconnectedSpy = vi.fn()
+			composer.on('disconnected', disconnectedSpy)
+
+			socket.emit('close')
+
+			expect(disconnectedSpy).toHaveBeenCalledOnce()
+			expect(composer.status).toBe(VindralConnectionStatus.CLOSED)
+		})
+
+		it('status remains CONNECTING after Welcome if httpPort is valid — baseline check', () => {
+			// Sanity check: standard mode still defers connected until poll
+			mockFetch.mockReturnValue(new Promise(() => {})) // never resolves
+			const composer = new VindralComposer({ httpPort: 44433 })
+			const socket = getMockSocket()
+
+			socket.emit('open')
+			socket.emit('message', makeWelcome())
+
+			expect(composer.status).toBe(VindralConnectionStatus.CONNECTING)
+		})
+	})
 })
