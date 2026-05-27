@@ -60,6 +60,38 @@ export function makeAudioMixerSummary(): string {
 }
 
 /**
+ * Creates a mock SSE HTTP response backed by a controllable ReadableStream.
+ *
+ * - `pushChunk(text)` — delivers a chunk (resets the watchdog in production code)
+ * - `end()` — closes the stream cleanly (simulates server-initiated stream end)
+ * - `error(err)` — errors the stream (simulates a mid-stream TCP failure)
+ */
+export function makeSseResponse(): {
+	response: Response
+	pushChunk: (text: string) => void
+	end: () => void
+	error: (err: Error) => void
+} {
+	let controller!: ReadableStreamDefaultController<Uint8Array>
+	const body = new ReadableStream<Uint8Array>({
+		start(c) {
+			controller = c
+		},
+	})
+	const response = new Response(body, {
+		status: 200,
+		headers: { 'content-type': 'text/event-stream' },
+	})
+	const enc = new TextEncoder()
+	return {
+		response,
+		pushChunk: (text: string) => controller.enqueue(enc.encode(text)),
+		end: () => controller.close(),
+		error: (err: Error) => controller.error(err),
+	}
+}
+
+/**
  * Bring a VindralComposer to CONNECTED state and clear the fetch mock,
  * so the calling test only observes its own fetch calls.
  */
@@ -70,7 +102,8 @@ export async function connectComposer(
 	composer: VindralComposer
 	socket: MockSocket
 }> {
-	mockFetch.mockResolvedValue({ ok: true } as Response)
+	const { response } = makeSseResponse()
+	mockFetch.mockResolvedValue(response)
 	const composer = new VindralComposer(options)
 	const socket = getMockSocket()
 	socket.emit('open')

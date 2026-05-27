@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { VindralComposer, VindralConnectionStatus } from '../connection.js'
 import { VindralSocket } from '../lib/socket.js'
-import { flushPromises, getMockSocket, makeAudioMixerSummary, makeWelcome } from './helpers.js'
+import { flushPromises, getMockSocket, makeAudioMixerSummary, makeSseResponse, makeWelcome } from './helpers.js'
 
 vi.mock('../lib/socket', () => {
 	const MockVindralSocket = vi.fn().mockImplementation(function () {
@@ -37,8 +37,9 @@ describe('VindralComposer', () => {
 		vi.unstubAllGlobals()
 	})
 
-	it('emits connected after Welcome and successful HTTP poll', async () => {
-		mockFetch.mockResolvedValue({ ok: true } as Response)
+	it('emits connected after Welcome when SSE stream responds 200', async () => {
+		const { response } = makeSseResponse()
+		mockFetch.mockResolvedValue(response)
 		const composer = new VindralComposer()
 		const socket = getMockSocket()
 
@@ -47,7 +48,7 @@ describe('VindralComposer', () => {
 
 		socket.emit('open') // in real usage 'open' always fires before Welcome
 		socket.emit('message', makeWelcome())
-		expect(connectedSpy).not.toHaveBeenCalled() // poll hasn't resolved yet
+		expect(connectedSpy).not.toHaveBeenCalled() // SSE fetch hasn't resolved yet
 
 		await flushPromises()
 
@@ -120,14 +121,15 @@ describe('VindralComposer', () => {
 	})
 
 	it('emits disconnected and resets state when socket closes after CONNECTED', async () => {
-		mockFetch.mockResolvedValue({ ok: true } as Response)
+		const { response } = makeSseResponse()
+		mockFetch.mockResolvedValue(response)
 		const composer = new VindralComposer()
 		const socket = getMockSocket()
 
 		socket.emit('open') // in real usage 'open' always fires before Welcome
 		socket.emit('message', makeWelcome())
 		socket.emit('message', makeAudioMixerSummary())
-		await flushPromises() // wait for HTTP poll → CONNECTED
+		await flushPromises() // wait for SSE stream → CONNECTED
 
 		const disconnectedSpy = vi.fn()
 		composer.on('disconnected', disconnectedSpy)
@@ -195,7 +197,7 @@ describe('VindralComposer', () => {
 		expect(errorSpy).toHaveBeenCalledOnce()
 	})
 
-	describe('connection status & polling', () => {
+	describe('connection status & SSE liveness stream', () => {
 		it('status becomes CONNECTING when WS opens', () => {
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
@@ -205,7 +207,7 @@ describe('VindralComposer', () => {
 			expect(composer.status).toBe(VindralConnectionStatus.CONNECTING)
 		})
 
-		it('status remains CONNECTING after Welcome while HTTP poll is pending', () => {
+		it('status remains CONNECTING after Welcome while SSE fetch is pending', () => {
 			mockFetch.mockReturnValue(new Promise(() => {})) // never resolves
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
@@ -216,8 +218,9 @@ describe('VindralComposer', () => {
 			expect(composer.status).toBe(VindralConnectionStatus.CONNECTING)
 		})
 
-		it('status becomes CONNECTED only after first successful HTTP poll', async () => {
-			mockFetch.mockResolvedValue({ ok: true } as Response)
+		it('status becomes CONNECTED only after SSE fetch succeeds', async () => {
+			const { response } = makeSseResponse()
+			mockFetch.mockResolvedValue(response)
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
 
@@ -230,8 +233,9 @@ describe('VindralComposer', () => {
 			expect(composer.status).toBe(VindralConnectionStatus.CONNECTED)
 		})
 
-		it('connected event fires after HTTP poll, not immediately after Welcome', async () => {
-			mockFetch.mockResolvedValue({ ok: true } as Response)
+		it('connected event fires after SSE fetch, not immediately after Welcome', async () => {
+			const { response } = makeSseResponse()
+			mockFetch.mockResolvedValue(response)
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
 
@@ -246,7 +250,21 @@ describe('VindralComposer', () => {
 			expect(connectedSpy).toHaveBeenCalledOnce()
 		})
 
-		it('disconnected is NOT emitted when WS closes before HTTP poll succeeds', () => {
+		it('opens SSE stream to /api/events/subscribe?topics=performance after Welcome', async () => {
+			const { response } = makeSseResponse()
+			mockFetch.mockResolvedValue(response)
+			new VindralComposer()
+			const socket = getMockSocket()
+
+			socket.emit('message', makeWelcome())
+			await flushPromises()
+
+			const calledUrl: URL = mockFetch.mock.calls[0][0] as URL
+			expect(calledUrl.pathname).toBe('/api/events/subscribe')
+			expect(calledUrl.searchParams.get('topics')).toBe('performance')
+		})
+
+		it('disconnected is NOT emitted when WS closes before SSE fetch succeeds', () => {
 			mockFetch.mockReturnValue(new Promise(() => {})) // never resolves
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
@@ -264,7 +282,8 @@ describe('VindralComposer', () => {
 		})
 
 		it('disconnected IS emitted when WS closes after CONNECTED', async () => {
-			mockFetch.mockResolvedValue({ ok: true } as Response)
+			const { response } = makeSseResponse()
+			mockFetch.mockResolvedValue(response)
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
 
@@ -281,7 +300,7 @@ describe('VindralComposer', () => {
 			expect(disconnectedSpy).toHaveBeenCalledOnce()
 		})
 
-		it('HTTP poll failure triggers socket.reconnect()', async () => {
+		it('SSE stream fetch failure triggers socket.reconnect()', async () => {
 			mockFetch.mockRejectedValue(new Error('ECONNREFUSED'))
 			new VindralComposer()
 			const socket = getMockSocket()
@@ -292,7 +311,7 @@ describe('VindralComposer', () => {
 			expect(socket.reconnect).toHaveBeenCalledOnce()
 		})
 
-		it('HTTP poll failure does NOT emit disconnected if not yet CONNECTED', async () => {
+		it('SSE stream fetch failure does NOT emit disconnected if not yet CONNECTED', async () => {
 			mockFetch.mockRejectedValue(new Error('ECONNREFUSED'))
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
@@ -301,15 +320,14 @@ describe('VindralComposer', () => {
 			composer.on('disconnected', disconnectedSpy)
 
 			socket.emit('message', makeWelcome())
-			await flushPromises() // poll fails → reconnect() called, but was never CONNECTED
+			await flushPromises() // fetch fails → reconnect() called, but was never CONNECTED
 
 			expect(disconnectedSpy).not.toHaveBeenCalled()
 		})
 
-		it('HTTP poll failure after CONNECTED emits disconnected when WS closes', async () => {
-			mockFetch
-				.mockResolvedValueOnce({ ok: true } as Response) // first poll succeeds
-				.mockRejectedValue(new Error('ECONNREFUSED')) // subsequent polls fail
+		it('SSE stream error after CONNECTED triggers socket.reconnect() then disconnected on WS close', async () => {
+			const { response, error: errorStream } = makeSseResponse()
+			mockFetch.mockResolvedValue(response)
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
 
@@ -318,11 +336,11 @@ describe('VindralComposer', () => {
 
 			socket.emit('open') // in real usage 'open' always fires before Welcome
 			socket.emit('message', makeWelcome())
-			await flushPromises() // first poll → CONNECTED
+			await flushPromises() // SSE stream 200 → CONNECTED
 			expect(composer.status).toBe(VindralConnectionStatus.CONNECTED)
 
-			// Trigger another poll (simulating the interval firing) — it fails
-			await (composer as unknown as { _poll(): Promise<void> })._poll()
+			errorStream(new Error('ECONNREFUSED'))
+			await flushPromises() // stream error → _handleSseFailure → socket.reconnect()
 			expect(socket.reconnect).toHaveBeenCalledOnce()
 
 			// socket.reconnect() closes the WS; when close event arrives, 'disconnected' fires
@@ -330,25 +348,9 @@ describe('VindralComposer', () => {
 			expect(disconnectedSpy).toHaveBeenCalledOnce()
 		})
 
-		it('concurrent polls are skipped while one is already in progress', async () => {
-			const composer = new VindralComposer()
-			const socket = getMockSocket()
-
-			// First poll hangs indefinitely
-			mockFetch.mockReturnValue(new Promise(() => {}))
-
-			socket.emit('open')
-			socket.emit('message', makeWelcome()) // starts poll; fetch called once, still in-flight
-
-			// Calling _poll() again while in progress should return immediately (no new fetch)
-			const poll = (composer as unknown as { _poll(): Promise<void> })._poll.bind(composer)
-			await poll()
-
-			expect(mockFetch).toHaveBeenCalledOnce()
-		})
-
-		it('subsequent successful polls do not re-emit connected', async () => {
-			mockFetch.mockResolvedValue({ ok: true } as Response)
+		it('receiving stream data after connected does not re-emit connected', async () => {
+			const { response, pushChunk } = makeSseResponse()
+			mockFetch.mockResolvedValue(response)
 			const composer = new VindralComposer()
 			const socket = getMockSocket()
 
@@ -357,12 +359,11 @@ describe('VindralComposer', () => {
 
 			socket.emit('open')
 			socket.emit('message', makeWelcome())
-			await flushPromises() // first poll → CONNECTED
-
+			await flushPromises() // SSE stream 200 → CONNECTED
 			expect(connectedSpy).toHaveBeenCalledOnce()
 
-			const poll = (composer as unknown as { _poll(): Promise<void> })._poll.bind(composer)
-			await poll() // second poll — already CONNECTED, _httpHealthy already true
+			pushChunk(': keepalive\n\n')
+			await flushPromises()
 
 			expect(connectedSpy).toHaveBeenCalledOnce() // not called again
 		})
@@ -375,8 +376,9 @@ describe('VindralComposer', () => {
 			expect(VindralSocket).not.toHaveBeenCalled()
 		})
 
-		it('connect() starts HTTP polling and emits connected after successful poll', async () => {
-			mockFetch.mockResolvedValue({ ok: true } as Response)
+		it('connect() starts SSE stream and emits connected when stream responds 200', async () => {
+			const { response } = makeSseResponse()
+			mockFetch.mockResolvedValue(response)
 			const composer = new VindralComposer({ wsPort: 0 })
 
 			const connectedSpy = vi.fn()
@@ -416,9 +418,8 @@ describe('VindralComposer', () => {
 		})
 
 		it('poll failure emits disconnected and resets status when was CONNECTED', async () => {
-			mockFetch
-				.mockResolvedValueOnce({ ok: true } as Response) // connect poll → CONNECTED
-				.mockRejectedValue(new Error('ECONNREFUSED')) // subsequent poll fails
+			const { response, error: errorStream } = makeSseResponse()
+			mockFetch.mockResolvedValue(response)
 
 			const composer = new VindralComposer({ wsPort: 0, autoReconnect: false })
 
@@ -429,8 +430,8 @@ describe('VindralComposer', () => {
 			const disconnectedSpy = vi.fn()
 			composer.on('disconnected', disconnectedSpy)
 
-			const poll = (composer as unknown as { _poll(): Promise<void> })._poll.bind(composer)
-			await poll()
+			errorStream(new Error('connection dropped'))
+			await flushPromises()
 
 			expect(disconnectedSpy).toHaveBeenCalledOnce()
 			expect(composer.status).toBe(VindralConnectionStatus.CLOSED)
@@ -441,8 +442,8 @@ describe('VindralComposer', () => {
 			mockFetch.mockRejectedValue(new Error('ECONNREFUSED'))
 			const composer = new VindralComposer({ wsPort: 0, autoReconnect: false })
 
-			await composer.connect() // starts polling, status = CONNECTING
-			await flushPromises() // poll fails, but was never CONNECTED
+			await composer.connect() // starts SSE stream, status = CONNECTING
+			await flushPromises() // fetch fails, but was never CONNECTED
 
 			const disconnectedSpy = vi.fn()
 			composer.on('disconnected', disconnectedSpy)
@@ -530,7 +531,7 @@ describe('VindralComposer', () => {
 		})
 
 		it('status remains CONNECTING after Welcome if httpPort is valid — baseline check', () => {
-			// Sanity check: standard mode still defers connected until poll
+			// Sanity check: standard mode still defers connected until SSE stream responds
 			mockFetch.mockReturnValue(new Promise(() => {})) // never resolves
 			const composer = new VindralComposer({ httpPort: 44433 })
 			const socket = getMockSocket()

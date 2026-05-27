@@ -47,10 +47,13 @@ export interface VindralComposerOptions {
 	autoReconnect?: boolean
 	/** Initial reconnect delay in ms. Doubles on each attempt, capped at 30s. Defaults to `1000`. */
 	reconnectInterval?: number
-	/** Interval in ms between HTTP keepalive polls to `/api/getstatistics`. Defaults to `10000`. */
-	pollInterval?: number
-	/** Timeout in ms for each keepalive poll request. Defaults to `5000`. */
-	pollTimeout?: number
+	/**
+	 * Idle timeout in ms for the SSE keepalive stream. If no data (events or keepalive comments)
+	 * is received within this window the stream is considered dead and the connection is reset.
+	 * The Composer server emits a keepalive comment every 15 s, so the default of 45 000 ms
+	 * (3× the keepalive cadence) gives ample margin. Defaults to `45000`.
+	 */
+	sseTimeout?: number
 	/** Timeout in ms for HTTP requests to the Composer API. Defaults to `10000`. */
 	requestTimeout?: number
 	/**
@@ -91,8 +94,7 @@ const DEFAULT_OPTIONS: Required<VindralComposerOptions> = {
 	httpPort: 44433,
 	autoReconnect: true,
 	reconnectInterval: 1000,
-	pollInterval: 10_000,
-	pollTimeout: 5_000,
+	sseTimeout: 45_000,
 	requestTimeout: 10_000,
 	apiKey: '',
 }
@@ -128,9 +130,8 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	private readonly _socket: VindralSocket | undefined
 	private _state: VindralState = structuredClone(INITIAL_STATE)
 	private _connectionStatus: VindralConnectionStatus = VindralConnectionStatus.CLOSED
-	private _pollTimer: ReturnType<typeof setInterval> | undefined
+	private _sseAbortController: AbortController | undefined
 	private _httpReconnectTimer: ReturnType<typeof setTimeout> | undefined
-	private _isPolling = false
 	private _httpHealthy = false
 
 	constructor(options: VindralComposerOptions = {}) {
@@ -150,7 +151,7 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 			})
 
 			this._socket.on('close', () => {
-				this._stopPolling()
+				this._stopSseStream()
 				const wasConnected = this._connectionStatus === VindralConnectionStatus.CONNECTED
 				this._connectionStatus = VindralConnectionStatus.CLOSED
 				this._httpHealthy = false
@@ -189,13 +190,13 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		} else if (this._options.httpPort !== 0) {
 			if (this._connectionStatus !== VindralConnectionStatus.CLOSED) return
 			this._connectionStatus = VindralConnectionStatus.CONNECTING
-			this._startPolling()
+			this._startSseStream()
 		}
 	}
 
 	/** Permanently close the connection and disable reconnection. */
 	disconnect(): void {
-		this._stopPolling()
+		this._stopSseStream()
 		this._clearHttpReconnectTimer()
 		this._httpHealthy = false
 		this._connectionStatus = VindralConnectionStatus.CLOSED
@@ -845,8 +846,8 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 			this._connectionStatus = VindralConnectionStatus.CONNECTED
 			this.emit('connected')
 		} else {
-			// Defer 'connected' until the first HTTP poll succeeds
-			this._startPolling()
+			// Defer 'connected' until the SSE stream confirms the HTTP API is reachable
+			this._startSseStream()
 		}
 
 		if (changedPaths.length > 0) {
@@ -878,19 +879,16 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		this.emit('info', content)
 	}
 
-	private _startPolling(): void {
-		this._stopPolling()
-		void this._poll()
-		this._pollTimer = setInterval(() => {
-			void this._poll()
-		}, this._options.pollInterval)
+	private _startSseStream(): void {
+		this._stopSseStream()
+		const controller = new AbortController()
+		this._sseAbortController = controller
+		void this._runSseStream(controller.signal)
 	}
 
-	private _stopPolling(): void {
-		if (this._pollTimer !== undefined) {
-			clearInterval(this._pollTimer)
-			this._pollTimer = undefined
-		}
+	private _stopSseStream(): void {
+		this._sseAbortController?.abort()
+		this._sseAbortController = undefined
 	}
 
 	private _clearHttpReconnectTimer(): void {
@@ -900,45 +898,85 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		}
 	}
 
-	private async _poll(): Promise<void> {
-		if (this._isPolling) return
-		this._isPolling = true
+	private async _runSseStream(signal: AbortSignal): Promise<void> {
+		const watchdogController = new AbortController()
+		let watchdogTimer: ReturnType<typeof setTimeout> | undefined
+
+		const resetWatchdog = (): void => {
+			clearTimeout(watchdogTimer)
+			watchdogTimer = setTimeout(() => {
+				watchdogController.abort()
+			}, this._options.sseTimeout)
+		}
+
 		try {
-			await this._httpFetch(
-				this._httpUrl('/api/getstatistics'),
-				'Poll',
-				// Technically this wants to replace requestTimeout, but it is always shorter, so we can leave the simpler code of combining
-				AbortSignal.timeout(this._options.pollTimeout)
-			)
+			const url = new URL(this._httpUrl('/api/events/subscribe'))
+			url.searchParams.set('topics', 'performance')
+
+			const headers: Record<string, string> = {}
+			if (this._options.apiKey) headers['apikey'] = this._options.apiKey
+
+			const response = await fetch(url, {
+				signal: AbortSignal.any([signal, watchdogController.signal]),
+				headers,
+			})
+
+			if (!response.ok) throw new Error(`SSE subscribe failed: HTTP ${response.status}`)
+
+			// Response headers received — the HTTP API is reachable
 			if (!this._httpHealthy && this._connectionStatus !== VindralConnectionStatus.CLOSED) {
 				this._httpHealthy = true
 				this._connectionStatus = VindralConnectionStatus.CONNECTED
 				this.emit('connected')
 			}
-		} catch (err) {
-			this.emit('debug', `HTTP poll failed: ${err instanceof Error ? err.message : String(err)}`)
-			this._stopPolling()
-			const wasConnected = this._connectionStatus === VindralConnectionStatus.CONNECTED
-			this._httpHealthy = false
-			if (this._socket) {
-				this._socket.reconnect()
-			} else {
-				// HTTP-only mode: reset state and optionally schedule a reconnect
-				this._connectionStatus = VindralConnectionStatus.CLOSED
-				this._state = structuredClone(INITIAL_STATE)
-				if (wasConnected) this.emit('disconnected')
-				if (this._options.autoReconnect) {
-					this._httpReconnectTimer = setTimeout(() => {
-						this._httpReconnectTimer = undefined
-						if (this._connectionStatus === VindralConnectionStatus.CLOSED) {
-							this._connectionStatus = VindralConnectionStatus.CONNECTING
-							this._startPolling()
-						}
-					}, this._options.reconnectInterval)
+
+			resetWatchdog()
+
+			if (!response.body) throw new Error('SSE subscribe returned no response body')
+			const reader = response.body.getReader()
+			try {
+				while (true) {
+					const { done } = await reader.read()
+					if (done) break
+					resetWatchdog()
 				}
+			} finally {
+				clearTimeout(watchdogTimer)
+				reader.releaseLock()
 			}
-		} finally {
-			this._isPolling = false
+
+			// Stream ended cleanly (e.g. server shutdown); treat as a failure unless we closed it
+			if (!signal.aborted) {
+				this._handleSseFailure()
+			}
+		} catch (err) {
+			clearTimeout(watchdogTimer)
+			if (signal.aborted) return
+			this.emit('debug', `SSE stream failed: ${err instanceof Error ? err.message : String(err)}`)
+			this._handleSseFailure()
+		}
+	}
+
+	private _handleSseFailure(): void {
+		this._stopSseStream()
+		const wasConnected = this._connectionStatus === VindralConnectionStatus.CONNECTED
+		this._httpHealthy = false
+		if (this._socket) {
+			this._socket.reconnect()
+		} else {
+			// HTTP-only mode: reset state and optionally schedule a reconnect
+			this._connectionStatus = VindralConnectionStatus.CLOSED
+			this._state = structuredClone(INITIAL_STATE)
+			if (wasConnected) this.emit('disconnected')
+			if (this._options.autoReconnect) {
+				this._httpReconnectTimer = setTimeout(() => {
+					this._httpReconnectTimer = undefined
+					if (this._connectionStatus === VindralConnectionStatus.CLOSED) {
+						this._connectionStatus = VindralConnectionStatus.CONNECTING
+						this._startSseStream()
+					}
+				}, this._options.reconnectInterval)
+			}
 		}
 	}
 
