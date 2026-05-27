@@ -370,6 +370,48 @@ describe('VindralComposer expanded HTTP API', () => {
 		expect(url.searchParams.get('reason')).toBe('maintenance')
 	})
 
+	describe('API key authentication', () => {
+		it('sends apikey header when apiKey option is set', async () => {
+			const { composer } = await connectComposer(mockFetch, { apiKey: 'my-secret' })
+			mockFetch.mockResolvedValue({ ok: true, json: async () => ({}) } as Response)
+
+			await composer.getCapabilities()
+
+			const [, init] = mockFetch.mock.calls[0] as [URL, RequestInit]
+			expect((init.headers as Record<string, string>)['apikey']).toBe('my-secret')
+		})
+
+		it('does not send apikey header when apiKey option is absent', async () => {
+			const { composer } = await connectComposer(mockFetch)
+			mockFetch.mockResolvedValue({ ok: true, json: async () => ({}) } as Response)
+
+			await composer.getCapabilities()
+
+			const [, init] = mockFetch.mock.calls[0] as [URL, RequestInit]
+			expect((init.headers as Record<string, string>)['apikey']).toBeUndefined()
+		})
+
+		it('does not send apikey header when apiKey option is empty string', async () => {
+			const { composer } = await connectComposer(mockFetch, { apiKey: '' })
+			mockFetch.mockResolvedValue({ ok: true, json: async () => ({}) } as Response)
+
+			await composer.getCapabilities()
+
+			const [, init] = mockFetch.mock.calls[0] as [URL, RequestInit]
+			expect((init.headers as Record<string, string>)['apikey']).toBeUndefined()
+		})
+
+		it('never appends apikey to the URL query string', async () => {
+			const { composer } = await connectComposer(mockFetch, { apiKey: 'my-secret' })
+			mockFetch.mockResolvedValue({ ok: true, json: async () => ({}) } as Response)
+
+			await composer.getCapabilities()
+
+			const [url] = mockFetch.mock.calls[0] as [URL]
+			expect(url.search).toBe('')
+		})
+	})
+
 	it('HTML/text endpoints return text content', async () => {
 		const { composer } = await connectComposer(mockFetch)
 		mockFetch.mockResolvedValue({ ok: true, text: async () => '<html>ok</html>' } as Response)

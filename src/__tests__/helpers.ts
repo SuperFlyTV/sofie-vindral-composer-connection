@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { vi } from 'vitest'
 
-import { VindralComposer } from '../connection.js'
+import { VindralComposer, type VindralComposerOptions } from '../connection.js'
 import { VindralSocket } from '../lib/socket.js'
 
 export type MockSocket = EventEmitter & {
@@ -63,12 +63,15 @@ export function makeAudioMixerSummary(): string {
  * Bring a VindralComposer to CONNECTED state and clear the fetch mock,
  * so the calling test only observes its own fetch calls.
  */
-export async function connectComposer(mockFetch: ReturnType<typeof vi.fn>): Promise<{
+export async function connectComposer(
+	mockFetch: ReturnType<typeof vi.fn>,
+	options?: VindralComposerOptions
+): Promise<{
 	composer: VindralComposer
 	socket: MockSocket
 }> {
 	mockFetch.mockResolvedValue({ ok: true } as Response)
-	const composer = new VindralComposer()
+	const composer = new VindralComposer(options)
 	const socket = getMockSocket()
 	socket.emit('open')
 	socket.emit('message', makeWelcome())

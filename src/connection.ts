@@ -53,6 +53,12 @@ export interface VindralComposerOptions {
 	pollTimeout?: number
 	/** Timeout in ms for HTTP requests to the Composer API. Defaults to `10000`. */
 	requestTimeout?: number
+	/**
+	 * API key sent as the `apikey` request header on every HTTP request.
+	 * Required when `apikeys.json` on the Composer host defines one or more keys.
+	 * Leave unset (or empty) when the API is open (no keys configured).
+	 */
+	apiKey?: string
 }
 
 export type VindralComposerEvents = {
@@ -88,6 +94,7 @@ const DEFAULT_OPTIONS: Required<VindralComposerOptions> = {
 	pollInterval: 10_000,
 	pollTimeout: 5_000,
 	requestTimeout: 10_000,
+	apiKey: '',
 }
 
 /** Content string sent by Composer when an AudioMixer unsubscribe completes. */
@@ -1004,7 +1011,10 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 			? AbortSignal.any([signal, AbortSignal.timeout(this._options.requestTimeout)])
 			: AbortSignal.timeout(this._options.requestTimeout)
 
-		const response = await fetch(url, { signal: abortSignal })
+		const headers: Record<string, string> = {}
+		if (this._options.apiKey) headers['apikey'] = this._options.apiKey
+
+		const response = await fetch(url, { signal: abortSignal, headers })
 		if (!response.ok) throw new Error(`${name} failed: HTTP ${response.status}`)
 		return response
 	}

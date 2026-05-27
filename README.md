@@ -86,16 +86,17 @@ composer.disconnect()
 
 #### Constructor options
 
-| Option              | Type      | Default       | Description                                                            |
-| ------------------- | --------- | ------------- | ---------------------------------------------------------------------- |
-| `host`              | `string`  | `'localhost'` | Hostname or IP of the Composer instance                                |
-| `wsPort`            | `number`  | `8081`        | WebSocket port                                                         |
-| `httpPort`          | `number`  | `44433`       | HTTP Web API port                                                      |
-| `autoReconnect`     | `boolean` | `true`        | Whether to automatically reconnect on disconnect                       |
-| `reconnectInterval` | `number`  | `1000`        | Initial reconnect delay in ms (doubles on each attempt, capped at 30s) |
-| `pollInterval`      | `number`  | `10000`       | Interval in ms between HTTP keepalive polls to `/api/getstatistics`    |
-| `pollTimeout`       | `number`  | `5000`        | Timeout in ms for each keepalive poll request                          |
-| `requestTimeout`    | `number`  | `10000`       | Timeout in ms for HTTP API method calls                                |
+| Option              | Type      | Default       | Description                                                                                                                |
+| ------------------- | --------- | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `host`              | `string`  | `'localhost'` | Hostname or IP of the Composer instance                                                                                    |
+| `wsPort`            | `number`  | `8081`        | WebSocket port                                                                                                             |
+| `httpPort`          | `number`  | `44433`       | HTTP Web API port                                                                                                          |
+| `autoReconnect`     | `boolean` | `true`        | Whether to automatically reconnect on disconnect                                                                           |
+| `reconnectInterval` | `number`  | `1000`        | Initial reconnect delay in ms (doubles on each attempt, capped at 30s)                                                     |
+| `pollInterval`      | `number`  | `10000`       | Interval in ms between HTTP keepalive polls to `/api/getstatistics`                                                        |
+| `pollTimeout`       | `number`  | `5000`        | Timeout in ms for each keepalive poll request                                                                              |
+| `requestTimeout`    | `number`  | `10000`       | Timeout in ms for HTTP API method calls                                                                                    |
+| `apiKey`            | `string`  | `''`          | API key sent as the `apikey` header on every HTTP request. Required when `apikeys.json` on the Composer host defines keys. |
 
 #### WebSocket methods
 
