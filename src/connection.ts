@@ -1053,7 +1053,10 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 		if (this._options.apiKey) headers['apikey'] = this._options.apiKey
 
 		const response = await fetch(url, { signal: abortSignal, headers })
-		if (!response.ok) throw new Error(`${name} failed: HTTP ${response.status}`)
+		if (!response.ok) {
+			const body = await response.text().catch(() => '')
+			throw new Error(`${name} failed: HTTP ${response.status}${body ? ` — ${body}` : ''}`)
+		}
 		return response
 	}
 

@@ -54,11 +54,17 @@ describe('VindralComposer media', () => {
 			)
 		})
 
-		it('throws on non-ok HTTP response', async () => {
+		it('throws on non-ok HTTP response and includes body in message', async () => {
 			const { composer } = await connectComposer(mockFetch)
-			mockFetch.mockResolvedValue({ ok: false, status: 500 } as Response)
+			mockFetch.mockResolvedValue({
+				ok: false,
+				status: 500,
+				text: async () => 'Internal error',
+			} as unknown as Response)
 
-			await expect(composer.playVideoFileInput('my-input', '/media/clip.mp4')).rejects.toThrow('HTTP 500')
+			await expect(composer.playVideoFileInput('my-input', '/media/clip.mp4')).rejects.toThrow(
+				'HTTP 500 — Internal error'
+			)
 		})
 	})
 })
