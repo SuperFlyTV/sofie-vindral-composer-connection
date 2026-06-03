@@ -334,6 +334,32 @@ export class VindralComposer extends EventEmitter<VindralComposerEvents> {
 	}
 
 	/**
+	 * Clear the source of an input by GUID, stopping playback and clearing to black.
+	 *
+	 * Calls `GET /api/source/clear?target=<guid>`.
+	 *
+	 * @param target GUID of the input to clear (the `target` query parameter).
+	 * @param signal Optional `AbortSignal` to cancel the request.
+	 * @throws if not connected or the HTTP request fails.
+	 */
+	async clearSource(target: string, signal?: AbortSignal): Promise<void> {
+		await this._httpGetVoid('/api/source/clear', 'Clear source', { target }, signal)
+	}
+
+	/**
+	 * Reload the source of an input by GUID.
+	 *
+	 * Calls `GET /api/source/reload?target=<guid>`.
+	 *
+	 * @param target GUID of the input to reload (the `target` query parameter).
+	 * @param signal Optional `AbortSignal` to cancel the request.
+	 * @throws if not connected or the HTTP request fails.
+	 */
+	async reloadSource(target: string, signal?: AbortSignal): Promise<void> {
+		await this._httpGetVoid('/api/source/reload', 'Reload source', { target }, signal)
+	}
+
+	/**
 	 * Load and play a video file in a named Video File Input.
 	 *
 	 * Playback starts automatically once the file is parsed. The path can be
