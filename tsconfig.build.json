@@ -5,7 +5,7 @@
 	"compilerOptions": {
 		"outDir": "./dist",
 		"rootDir": "./src",
-		"baseUrl": "./",
-		"types": ["node"]
+		"types": ["node"],
+		"alwaysStrict": null // Suppress deprecation warning
 	}
 }
