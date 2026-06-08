@@ -6,6 +6,7 @@
 		"outDir": "./dist",
 		"rootDir": "./src",
 		"types": ["node"],
+		"importHelpers": false, // Should be nothing actually inlined, so avoids the tslib dependency
 		"alwaysStrict": null // Suppress deprecation warning
 	}
 }
