@@ -66,7 +66,7 @@ describe('VindralComposer HTTP connector methods', () => {
 
 		it('throws on non-ok HTTP response', async () => {
 			const { composer } = await connectComposer(mockFetch)
-			mockFetch.mockResolvedValue({ ok: false, status: 500 } as Response)
+			mockFetch.mockResolvedValue({ ok: false, status: 500, text: async () => '' } as unknown as Response)
 
 			await expect(composer.triggerConnector('my-connector')).rejects.toThrow('HTTP 500')
 		})
@@ -124,7 +124,7 @@ describe('VindralComposer HTTP connector methods', () => {
 
 		it('throws on non-ok HTTP response', async () => {
 			const { composer } = await connectComposer(mockFetch)
-			mockFetch.mockResolvedValue({ ok: false, status: 403 } as Response)
+			mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => '' } as unknown as Response)
 
 			await expect(composer.listConnectors()).rejects.toThrow('HTTP 403')
 		})

@@ -65,7 +65,7 @@ describe('VindralComposer HTTP script engine methods', () => {
 
 		it('throws on non-ok HTTP response', async () => {
 			const { composer } = await connectComposer(mockFetch)
-			mockFetch.mockResolvedValue({ ok: false, status: 500 } as Response)
+			mockFetch.mockResolvedValue({ ok: false, status: 500, text: async () => '' } as unknown as Response)
 
 			await expect(composer.executeScriptFunction('MyFunction')).rejects.toThrow('HTTP 500')
 		})
